@@ -16,7 +16,7 @@ services:
     # PostgreSQL stays on the Docker network. Do not publish 5432.
 
   app:
-    image: librevs:vs09
+    image: librevs:vs09-slim
     build:
       context: .
       dockerfile: Dockerfile

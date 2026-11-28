@@ -203,3 +203,166 @@ None in the verified pilot journey.
 Recommended next assignment, not started here:
 
 **VS-10 — Controlled Pilot Validation & First External User Onboarding.**
+
+---
+
+# VS-09.2 — Security patching, HTTPS verification, and the pilot gate
+
+Verdict: **READY FOR CONTROLLED EXTERNAL PILOT**.
+
+This is a private, single-instance decision. It is not permission to publish the service, and VS-10 has not been started.
+
+## A. Release verdict
+
+`READY FOR CONTROLLED EXTERNAL PILOT`
+
+The November 2026 Next.js fixes are installed, the production audit has no critical findings, a real browser completed HTTPS login and logout, and the patched image completed a first-year Option A report. The remaining high findings are confined to the Prisma command-line tools and are not on the request path.
+
+## B. Security patching
+
+Production audit before the upgrade, `npm audit --omit=dev`: 14 findings (1 critical, 10 high, 3 moderate). Next.js 16.2.6 was inside `9.3.4-canary.0 - 16.4.4`, which is the critical range.
+
+Production audit after the upgrade: 6 findings (0 critical, 4 high, 2 moderate).
+
+| Package | Installed | Advisory | Severity | Patched range | Reachable from a request | Remediation |
+| --- | --- | --- | --- | --- | --- | --- |
+| next | 16.2.6, now 16.4.6 | GHSA set in the November 2026 release, including image-optimizer RCE and `use cache` RCE | critical on 16.2.6 | 16.4.5 and later | The vulnerable release was the application server | Upgraded to 16.4.6 |
+| postcss | 8.5.23 via Next | GHSA-6g55-p6wh-862q and GHSA-r28c-9q8g-f849 | high on `<=8.5.22` | 8.5.23 | Build-time CSS | Cleared by the Next upgrade |
+| source-map-js | 1.2.4 | GHSA-68fv-2mgg-jv7q | high on 1.0.0–1.2.1 | 1.2.2 and later | Build-time source maps | Lockfile moved to 1.2.4 |
+| brace-expansion | 1.1.22 | GHSA-3jxr-9vmj-r5cp and the later 1.x DoS advisories | high on `<=1.1.20` | 1.1.21 and later | ExcelJS uses it for internal archive paths, not caller brace patterns | Lockfile moved to 1.1.22 |
+| baseline-browser-mapping | 2.11.40 | GHSA-w5vr-8v7q-w6rv | moderate | 2.11.0 and later | Browser-data lookup at build time | Lockfile moved to 2.11.40 |
+| xlsx | removed from production | GHSA-4r6h-8v6p-xvw6, GHSA-5pgg-2g8v-p4x9 | high, no patched release | none | No production route imports it. Legacy export routes return 410 | Moved to devDependencies. The image does not contain `node_modules/xlsx` |
+| prisma, @prisma/config, deepmerge-ts, effect | Prisma 6.19.3, deepmerge-ts 7.1.5, effect 3.21.0 | GHSA-ggr8-5vv4-36mx, GHSA-7589-6fvf-x4pw | high | npm names Prisma 7.10.1 | No | Accepted. See below |
+| exceljs / uuid | exceljs 4.4.0, uuid 8.3.2 | GHSA-w5hq-g745-h8pq | moderate | The audit's suggested fix is a downgrade to exceljs 3.4.0 | The bug needs a caller-supplied short buffer. The workbook writer generates its own identifiers | Accepted moderate residual risk |
+
+`npm audit fix --force` was not used. React and React DOM stayed at 19.2.4. Prisma was not moved to 7.x.
+
+The four remaining high findings are one chain: `prisma` depends on `@prisma/config`, which depends on `deepmerge-ts` and `effect`. Those libraries run when the Prisma command loads `prisma.config.ts` during `migrate deploy`. The running server imports `@prisma/client`. No application file imports `@prisma/config`, `deepmerge-ts`, or `effect`. An attacker cannot supply the config graph or an Effect template schema through HTTP. A Prisma 6 release after 6.19.3 is still inside the advisory range, so there is no compatible patch. Prisma 7.10.1 is a major upgrade and was not taken.
+
+## C. Next.js version
+
+Previous installed version: 16.2.6, which is inside the vulnerable range through 16.4.4. The November security release fixed Active LTS in 16.4.5. The current stable at the time of this upgrade was 16.4.6, and that is the version installed. `eslint-config-next` moved with it.
+
+Compatibility:
+
+- `npx prisma validate` passed.
+- `npx tsc --noEmit --pretty false --incremental false` passed.
+- `npm run build` compiled with Next.js 16.4.6 and Turbopack, including the App Router, the `proxy` entry, and the VS 2026 editor route.
+- Server Actions, dynamic route params, Better Auth, and the PDF and Excel renderers passed the regression suite and the patched-image journey.
+- The application already exports `proxy` from `proxy.ts` and already awaits `params`. No security feature was disabled to keep that working.
+
+## D. Production image
+
+The baseline image was kept:
+
+`librevs:vs09` `sha256:f8ff028cf23f84be63bb676a35d65393b328498875393b8e8932bb09503b56e0`
+
+The root filesystem had about 3 GB free, which is not enough for a second full Docker build beside that image. The patched image was built with BuildKit's cache and export on `/dev/shm`, then loaded. Nothing in the baseline image, the PostgreSQL volumes, or the Nordtier image was deleted.
+
+Patched image:
+
+`librevs:vs09-patched` `sha256:ae8b240f3b782bbfb83fd1b4a19215db4d6f339c964434b3735cd742e4cb5cd9`
+
+Size 622 MB. User `librevs`. Next.js inside the image is 16.4.6. Prisma Client generated 6.19.3. The image environment contains `NODE_ENV`, `PORT`, and `HOSTNAME`. It does not contain `BETTER_AUTH_SECRET`. Noto Sans Regular, Noto Sans Bold, and `OFL.txt` are at `/app/assets/fonts`. The production `npm prune` audit reported 6 findings: 4 high and 2 moderate, matching the host production audit.
+
+Isolated Compose project `librevs-vs09p` started this image with `--no-build` against a new volume. All 20 migrations applied. The health check became healthy. After a container restart, the finalised snapshot downloaded again.
+
+## E. HTTPS
+
+A local test CA, `LibreVS Local Test CA`, issued a certificate for `127.0.0.1` and `localhost`. The CA was added to the user NSS database with server trust. Browser TLS verification stayed on. The session cookie stayed Secure.
+
+Against the production-mode server, through `https://127.0.0.1:8443`:
+
+1. The login page opened in the browser without a certificate warning.
+2. Sign-in with a provisioned account reached the dashboard.
+3. Reloading the dashboard kept the session.
+4. An undertaking and a 2026 reporting period were created.
+5. Option A was saved and the editor opened.
+6. Turnover `125000` was saved and was still present after reload.
+7. Sign-out sent `/dashboard` to `/login?next=%2Fdashboard` and the editor to `/login?next=%2Fvsme%2Fvs2026%2Fedit%2F...`.
+
+The session cookie is `__Secure-better-auth.session_token` with `HttpOnly`, `Secure`, and `SameSite=Lax`. The public origin is `https://127.0.0.1:8443`. Pages and the sign-in request stayed on that origin. No mixed-content failure and no cross-origin rejection occurred on that origin.
+
+The same image, behind the same trusted proxy, then completed the container journey below. Sign-up returned 400. A missing session and a forged identity header returned 401.
+
+## F. Regression tests
+
+`npx prisma validate` passed. `npx tsc --noEmit --pretty false --incremental false` passed.
+
+VS 2026 suite, with `VS2026_EDITOR_ENABLED` unset so the suite's default editor-disabled assertions apply:
+
+- Run 1: 175 tests, 175 passed, 0 failed, 154.0 s.
+- Run 2: 175 tests, 175 passed, 0 failed, 154.3 s.
+
+One earlier run reported a single failure, `EDITOR_DISABLED` versus `COMPARATIVE_BASIS_UNSUPPORTED`, because the shell already had `VS2026_EDITOR_ENABLED=true`. That is the editor being enabled, not an intermittent product failure. The two runs above were clean.
+
+`lib/auth.security.test.ts`: 3 tests, 3 passed. An earlier attempt failed the Secure-cookie assertion because the shell's `BETTER_AUTH_URL` was already `https` while `NODE_ENV` was not production. Better Auth then set `Secure`. Rerun with the project URL: 3 passed.
+
+The suite includes finalisation, snapshot integrity, scheme-1 acceptance, JSON/XLSX/PDF rendering, authentication, tenant isolation, and the legacy-route assertions. On the patched image, the legacy JSON export and the legacy data-point write returned 410, and an unknown snapshot id returned 404.
+
+## G. Reporting functionality
+
+On `librevs:vs09-patched`, a provisioned account created an undertaking and a 2026 period, selected Option A, and completed the B1–B11 path through readiness and finalisation. Readiness was not inserted by hand.
+
+The finalised snapshot `cmx0ol6oo003jli01bqv3ot7l`, revision 1, downloaded as:
+
+| Format | Bytes | Checked |
+| --- | ---: | --- |
+| JSON | 64,184 | `EU-2026/1560`, Göteborg, electricity 12.5 |
+| XLSX | 23,538 | Undertaking name and Göteborg |
+| PDF | 44,301 | Noto Sans, U+00C5 and U+00F6, no `U+00C5` placeholder |
+
+A second download matched the first. A later edit did not change the frozen snapshot. After the application container was restarted, the JSON download was 64,184 bytes again, with `Cache-Control: private, no-store`.
+
+## H. Snapshot compatibility
+
+The preserved pilot database still has one snapshot, scheme 2, id `cmx0e40td003np5014725g760`. Its content hash is still `99421adf9297f6ec4d46c16ddce0d262f5787d925c6fdcedad98c5a5b4d73927`. The patched verifier accepted it. The patched renderers produced JSON 64,184 bytes, XLSX 23,536 bytes, and PDF 44,297 bytes, the same sizes as the VS-09.1 export. The regulatory version is `EU-2026/1560` and the conformity text still begins with the Ångström Pilot AB declaration. The row and its hashes were not rewritten.
+
+No scheme-1 row is stored in the pilot database or the development database. Scheme 1 remains `integrityVersion = null` and a null seal. The patched regression test accepts that shape, still accepts it when only the finalisation timestamp changes, and rejects it when the regulatory version is changed. New finalisations continue to use scheme 2.
+
+## I. Release reproducibility
+
+Git revision at the start of this work: `9ea8b5c889627d07674a1722875a211321ac9010`.
+
+The patched image was built from that revision plus two uncommitted files:
+
+- `package.json`
+- `package-lock.json`
+
+The Docker context was 21.98 MB. `.dockerignore` excludes `node_modules`, `.next`, `.git`, `.env`, and `deployment`. The untracked Tauri icon directories are under `deployment` and are not part of the image. Fonts and `assets/fonts/OFL.txt` are tracked. The build does not depend on an untracked file.
+
+A clean checkout of `9ea8b5c` does not yet contain the Next.js 16.4.6 lockfile. The release commit should contain only `package.json` and `package-lock.json`. It was not created here.
+
+Fresh migration `20260521140000_add_org_user_portfolio_views` still inserts `demo@librevs.local`. On the new database that user is `active` and has zero rows in `Account`. There is no password and no session. The row was not deleted. The container does not run the seed. Public sign-up returned 400. The first real account is created with the provisioning file.
+
+## J. Remaining risks
+
+### P0
+
+None in the verified pilot journey.
+
+### P1
+
+- `package.json` and `package-lock.json` are uncommitted. Another machine cannot rebuild `librevs:vs09-patched` from `9ea8b5c` alone.
+- Prisma 6.19.3 still carries the `@prisma/config` high findings. They are limited to command-line config loading, and the only fix in the advisory is a major upgrade.
+- The sign-in rate limit remains per process. With `LIBREVS_TRUSTED_PROXIES` empty, clients share one bucket.
+- This host still has only a few gigabytes free. A second ordinary `docker build` on the root disk can fill it. The tmpfs build is the safe path.
+
+### P2
+
+- `exceljs` 4.4.0 depends on `uuid` 8.3.2. The advisory is a moderate buffer check when the caller supplies the output buffer. Replacing the workbook writer was not justified.
+- Fresh databases still contain the passwordless `demo@librevs.local` row.
+- The preserved databases do not contain a scheme-1 snapshot. Scheme 1 was verified by the regression test, not by an old stored row.
+- Noto Sans does not cover every script. Comprehensive C1–C9 and XBRL are outside this release. Deployment Manager is not part of the verified installation.
+
+## K. Pilot decision
+
+**GO** for a controlled external pilot on one private server, using `librevs:vs09-patched`, behind HTTPS, with an administrator-provisioned account and no public sign-up.
+
+**NO-GO** for publishing the service on the internet, for more than one application replica behind the current rate limit, and for treating the uncommitted lockfile as already released. Commit `package.json` and `package-lock.json` before handing the source tree to another operator.
+
+## L. Next assignment
+
+**VS-10 — Controlled Pilot Validation & First External User Onboarding.**
+
+Not started. No external user was created. The application was not deployed publicly.

@@ -21,9 +21,11 @@ export VS2026_EDITOR_ENABLED=true
 `BETTER_AUTH_URL` must be the public HTTPS origin. Leave `LIBREVS_TRUSTED_PROXIES` empty unless that proxy replaces `X-Forwarded-For`. The application rejects an empty secret, a secret shorter than 32 characters, and the build placeholder.
 
 ```bash
-docker build -t librevs:vs09 .
+docker build -t librevs:vs09-slim .
 docker compose -p librevs up -d --no-build
 ```
+
+`librevs:vs09` is the earlier 2.83 GB image and is left in place. `librevs:vs09-slim` is the same application without the duplicated production `node_modules` layer.
 
 The application container applies Prisma migrations and then starts. It does not seed demo companies. Create the first account from a JSON file that is not committed and is not passed on the command line:
 
