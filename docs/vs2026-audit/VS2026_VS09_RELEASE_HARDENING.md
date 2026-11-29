@@ -366,3 +366,53 @@ None in the verified pilot journey.
 **VS-10 — Controlled Pilot Validation & First External User Onboarding.**
 
 Not started. No external user was created. The application was not deployed publicly.
+
+---
+
+# Release freeze — image selection
+
+Verdict: **BLOCKED** for deployment to a separate private pilot server.
+
+The application journey is already verified. The blocker is distribution. The verified image exists on this development host and in a temporary `/dev/shm` tar that does not survive a reboot. It is not in a registry and it is not a GitHub release asset. No tag was created.
+
+## Selected image
+
+| | `librevs:vs09-slim` | `librevs:vs09-patched` |
+| --- | --- | --- |
+| Image id | `sha256:d3ce741d5f5802bcdefa79d85cffabe6cc55be324399ae9a984520fbe0b00f2c` | `sha256:ae8b240f3b782bbfb83fd1b4a19215db4d6f339c964434b3735cd742e4cb5cd9` |
+| `docker images` | 907 MB | 2.79 GB |
+| `docker image inspect` `.Size` | 224 MB (223,717,073 bytes) | 622 MB (622,389,882 bytes) |
+| `docker history` sum | 684 MiB | 2,163 MiB |
+
+The 622 MB figure is `.Size` for the patched image. The 907 MB figure is `docker images` for the slim image. They are not the same measurement. On every matching method the slim image is smaller. The patched history still contains an 839 MB `node_modules` copy and an 878 MB recursive `chown` layer. The slim history does not. Its largest added layers are the 165 MB standalone output, a 161 MB Prisma and Better Auth closure, 77.2 MB of generated `@prisma/client`, and 21.1 MB for the native query engine. The directory `chown` is 8 kB. No further image rebuild was done. This host has about 545 MB free.
+
+The slim image runs Next.js 16.4.6, Prisma 6.19.3, and the same 20 migrations as the source tree, through `20261127150000_vs07b_snapshot_seal`. `xlsx` is not a production dependency. Noto Sans Regular, Noto Sans Bold, and `OFL.txt` match the git checksums. The image user is `librevs`. Its environment has no `BETTER_AUTH_SECRET`.
+
+## Source revision
+
+Image-producing commit, already on `origin/main`:
+
+`565acd5c146fad2d57a1862e478e4addd4548a31`
+
+That commit contains the slim Dockerfile, the Compose tag, the lockfile, and the VS-09.2 report. Markdown is excluded from the Docker build, so the install corrections in this freeze do not change the image id. Those corrections are uncommitted. The proposed tag is `v0.8.0-rc1`, on the documentation commit once that commit is authorised. It was not created. Untracked Tauri icon directories stay out of the release.
+
+## Distribution
+
+A pilot server loads the tar and checks the image id:
+
+```bash
+docker load -i librevs-vs09-slim.tar
+docker image inspect librevs:vs09-slim --format '{{.Id}}'
+```
+
+The id must be `sha256:d3ce741d5f5802bcdefa79d85cffabe6cc55be324399ae9a984520fbe0b00f2c`. A source build from `565acd5` remains available on a machine with several gigabytes free and produces a different image id. `docker compose up` without `--no-build` rebuilds and is not the pilot path.
+
+## Residual risk
+
+Prisma 6.19.3 still depends on `@prisma/config`, `deepmerge-ts` 7.1.5, and `effect` 3.21.0. Those four high findings run when the command-line client loads `prisma.config.ts` for `migrate deploy`. The request path uses `@prisma/client`. No Prisma 6 release fixes them. Prisma 7.10.1 was not taken. ExcelJS 4.4.0 still carries the moderate `uuid` advisory. Authentication, closed public sign-up, and the tenant checks are unchanged.
+
+## Pilot decision
+
+**BLOCKED** until the verified tar is stored somewhere that survives a reboot of this host and a separate server can load it and match the image id above.
+
+**READY** as the application build: one private server, HTTPS, one replica, a provisioned account, and no public sign-up, once that tar is in the operator's hands. Not ready for the public internet, for more than one replica, or for a source build on this disk.

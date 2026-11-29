@@ -6,7 +6,37 @@ LibreVS stores sustainability data in your PostgreSQL database. It does not send
 
 ## Pilot installation
 
-Requirements: a Linux host with Docker Engine and Docker Compose, several gigabytes of free disk beyond the final image, and an HTTPS reverse proxy in front of the application. This verification used Node.js 22 inside `node:22-bookworm-slim`. Do not publish the PostgreSQL port.
+The verified release image is `librevs:vs09-slim`.
+
+| Check | Value |
+| --- | --- |
+| Image id | `sha256:d3ce741d5f5802bcdefa79d85cffabe6cc55be324399ae9a984520fbe0b00f2c` |
+| `docker images` size | 907 MB |
+| Source revision | `565acd5c146fad2d57a1862e478e4addd4548a31` |
+| Next.js / Prisma | 16.4.6 / 6.19.3 |
+
+`docker images` and `docker image inspect` `.Size` are different measurements on this Docker engine. The older `librevs:vs09-patched` image is 2.79 GB in `docker images` and 622 MB in `.Size`. The slim image is 907 MB and 224 MB on those same two fields. Use `docker images` when comparing published sizes. Do not treat 622 MB as a smaller runnable image.
+
+A pilot host needs Docker Engine and Docker Compose on Linux, an HTTPS reverse proxy, and at least 8 GB free before the first start. That leaves room for the 907 MB image, PostgreSQL growth, one backup, and one replacement image. The idle verified containers used about 100 MB for the application and 25 MB for PostgreSQL. Give the host 2 GB of RAM and one CPU core for a single concurrent user. Do not publish the PostgreSQL port.
+
+The release image is loaded. It is not built on the pilot server. There is no public registry image and no GitHub release asset yet. Copy `librevs-vs09-slim.tar` from the operator who holds the verified image.
+
+```bash
+docker load -i librevs-vs09-slim.tar
+docker image inspect librevs:vs09-slim --format '{{.Id}}'
+```
+
+Stop if the id is not `sha256:d3ce741d5f5802bcdefa79d85cffabe6cc55be324399ae9a984520fbe0b00f2c`. The checked id is the image id, not a checksum of the tar file. `docker save` may produce a different tar for the same id.
+
+Building from this source remains supported for an operator who has several gigabytes free. This development host, with about 545 MB free, is not that machine.
+
+```bash
+git checkout 565acd5c146fad2d57a1862e478e4addd4548a31
+docker build -t librevs:vs09-slim .
+docker image inspect librevs:vs09-slim --format '{{.Id}}'
+```
+
+A source build produces a new image id. Confirm Next.js 16.4.6 inside it before use. `librevs:vs09` remains the earlier 2.83 GB image.
 
 Generate secrets in the shell. Do not commit them.
 
@@ -21,13 +51,10 @@ export VS2026_EDITOR_ENABLED=true
 `BETTER_AUTH_URL` must be the public HTTPS origin. Leave `LIBREVS_TRUSTED_PROXIES` empty unless that proxy replaces `X-Forwarded-For`. The application rejects an empty secret, a secret shorter than 32 characters, and the build placeholder.
 
 ```bash
-docker build -t librevs:vs09-slim .
 docker compose -p librevs up -d --no-build
 ```
 
-`librevs:vs09` is the earlier 2.83 GB image and is left in place. `librevs:vs09-slim` is the same application without the duplicated production `node_modules` layer.
-
-The application container applies Prisma migrations and then starts. It does not seed demo companies. Create the first account from a JSON file that is not committed and is not passed on the command line:
+`--no-build` is required. Without it, Compose builds on the pilot host. The application container applies Prisma migrations and then starts. It does not seed demo companies. Create the first account from a JSON file that is not committed and is not passed on the command line:
 
 ```bash
 docker cp ./auth-provision.local.json librevs-app-1:/tmp/provision.json
@@ -46,7 +73,9 @@ COMPOSE_PROJECT_NAME=librevs ./scripts/backup-database.sh /var/backups/librevs/l
 
 The restore script refuses the development container name `librevs-db`. Do not restore over the database you are using.
 
-Put a reverse proxy on the public origin. Forward the original `Host` and set `X-Forwarded-Proto: https` only at that proxy. Production session cookies are `Secure`. An HTTP origin that does not match `BETTER_AUTH_URL` cannot complete sign-in.
+Put a reverse proxy on the public origin. Forward the original `Host` and set `X-Forwarded-Proto: https` only at that proxy. `BETTER_AUTH_URL` must be that HTTPS origin. Production session cookies are `Secure`. An HTTP origin that does not match `BETTER_AUTH_URL` cannot complete sign-in.
+
+Before an update, run the backup command above. Load the replacement image, or build a newer revision, then start again with `--no-build`. The entrypoint applies migrations. Do not run `docker compose down -v`. Restore only into a new database container. The restore script refuses the development container `librevs-db`.
 
 The sections below describe Deployment Manager. That interface was not part of the VS 2026 pilot verification.
 
