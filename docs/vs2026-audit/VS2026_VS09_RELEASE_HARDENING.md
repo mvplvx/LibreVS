@@ -371,9 +371,9 @@ Not started. No external user was created. The application was not deployed publ
 
 # Release freeze — image selection
 
-Verdict: **BLOCKED** for deployment to a separate private pilot server.
+Verdict: **GO** for installation on a separate private pilot server. **NO-GO** for this development host and for a public deployment.
 
-The application journey is already verified. The blocker is distribution. The verified image exists on this development host and in a temporary `/dev/shm` tar that does not survive a reboot. It is not in a registry and it is not a GitHub release asset. No tag was created.
+The application journey is already verified. The image is published as a private GHCR package. Changing these notes does not create a new image. The development host has about 176 MB free and cannot rebuild or host the pilot.
 
 ## Selected image
 
@@ -384,28 +384,23 @@ The application journey is already verified. The blocker is distribution. The ve
 | `docker image inspect` `.Size` | 224 MB (223,717,073 bytes) | 622 MB (622,389,882 bytes) |
 | `docker history` sum | 684 MiB | 2,163 MiB |
 
-The 622 MB figure is `.Size` for the patched image. The 907 MB figure is `docker images` for the slim image. They are not the same measurement. On every matching method the slim image is smaller. The patched history still contains an 839 MB `node_modules` copy and an 878 MB recursive `chown` layer. The slim history does not. Its largest added layers are the 165 MB standalone output, a 161 MB Prisma and Better Auth closure, 77.2 MB of generated `@prisma/client`, and 21.1 MB for the native query engine. The directory `chown` is 8 kB. No further image rebuild was done. This host has about 545 MB free.
+The 622 MB figure is `.Size` for the patched image. The 907 MB figure is `docker images` for the slim image. They are not the same measurement. On every matching method the slim image is smaller. The patched history still contains an 839 MB `node_modules` copy and an 878 MB recursive `chown` layer. The slim history does not. Its largest added layers are the 165 MB standalone output, a 161 MB Prisma and Better Auth closure, 77.2 MB of generated `@prisma/client`, and 21.1 MB for the native query engine. The directory `chown` is 8 kB. No further image rebuild was done.
 
 The slim image runs Next.js 16.4.6, Prisma 6.19.3, and the same 20 migrations as the source tree, through `20261127150000_vs07b_snapshot_seal`. `xlsx` is not a production dependency. Noto Sans Regular, Noto Sans Bold, and `OFL.txt` match the git checksums. The image user is `librevs`. Its environment has no `BETTER_AUTH_SECRET`.
 
 ## Source revision
 
-Image-producing commit, already on `origin/main`:
+The image was built from `565acd5c146fad2d57a1862e478e4addd4548a31`. That commit contains the slim Dockerfile, the Compose tag, the lockfile, and the VS-09.2 report. Markdown is excluded from the Docker build.
 
-`565acd5c146fad2d57a1862e478e4addd4548a31`
+`30d0e04` is a later documentation commit already on `origin/main`. It records the load-and-verify instructions. It does not change the image id.
 
-That commit contains the slim Dockerfile, the Compose tag, the lockfile, and the VS-09.2 report. Markdown is excluded from the Docker build, so the install corrections in this freeze do not change the image id. Those corrections are uncommitted. The proposed tag is `v0.8.0-rc1`, on the documentation commit once that commit is authorised. It was not created. Untracked Tauri icon directories stay out of the release.
+The GHCR publication and the digest-pinned install steps are a further documentation-only change. They are uncommitted. Untracked Tauri icon directories stay out of the release. The Git tag `v0.8.0-rc1` does not exist locally or on `origin`.
 
 ## Distribution
 
-A pilot server loads the tar and checks the image id:
+The private package is `ghcr.io/mvplvx/librevs:v0.8.0-rc1`. After publication, an authenticated manifest request returned 200 and an anonymous request returned 401. The registry manifest digest is `sha256:d3ce741d5f5802bcdefa79d85cffabe6cc55be324399ae9a984520fbe0b00f2c`. That is also the local image id. The image config digest is `sha256:40a9a5e92bc1a9a51a27a50e0c95141cdf589e286f7d611a2500cef8a741e31f`.
 
-```bash
-docker load -i librevs-vs09-slim.tar
-docker image inspect librevs:vs09-slim --format '{{.Id}}'
-```
-
-The id must be `sha256:d3ce741d5f5802bcdefa79d85cffabe6cc55be324399ae9a984520fbe0b00f2c`. A source build from `565acd5` remains available on a machine with several gigabytes free and produces a different image id. `docker compose up` without `--no-build` rebuilds and is not the pilot path.
+A pilot server pulls that digest with `read:packages`, checks the image id, tags it `librevs:vs09-slim`, and starts Compose with `--no-build`. A source build from `565acd5` remains available on a machine with several gigabytes free and produces a different image id. `docker compose up` without `--no-build` rebuilds and is not the pilot path.
 
 ## Residual risk
 
@@ -413,6 +408,16 @@ Prisma 6.19.3 still depends on `@prisma/config`, `deepmerge-ts` 7.1.5, and `effe
 
 ## Pilot decision
 
-**BLOCKED** until the verified tar is stored somewhere that survives a reboot of this host and a separate server can load it and match the image id above.
+**GO** for one separate private server: pull the digest, HTTPS, one replica, a provisioned account, and no public sign-up.
 
-**READY** as the application build: one private server, HTTPS, one replica, a provisioned account, and no public sign-up, once that tar is in the operator's hands. Not ready for the public internet, for more than one replica, or for a source build on this disk.
+**NO-GO** for installing on this development host, for publishing the service on the internet, and for more than one application replica. The annotated tag `v0.8.0-rc1` is prepared below and has not been created.
+
+Prepared documentation commit, not executed:
+
+```bash
+git add docs/INSTALL.md docs/vs2026-audit/VS2026_VS09_RELEASE_HARDENING.md
+git commit -m "Document the private GHCR image and the digest-pinned pilot install."
+git tag -a v0.8.0-rc1 -m "LibreVS 0.8.0-rc1. The image ghcr.io/mvplvx/librevs@sha256:d3ce741d5f5802bcdefa79d85cffabe6cc55be324399ae9a984520fbe0b00f2c was built from 565acd5. This tag marks the install documentation."
+```
+
+The tag marks the documentation commit. Checking it out does not rebuild `sha256:d3ce741d5f5802bcdefa79d85cffabe6cc55be324399ae9a984520fbe0b00f2c`.

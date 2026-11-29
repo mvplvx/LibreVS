@@ -10,7 +10,9 @@ The verified release image is `librevs:vs09-slim`.
 
 | Check | Value |
 | --- | --- |
-| Image id | `sha256:d3ce741d5f5802bcdefa79d85cffabe6cc55be324399ae9a984520fbe0b00f2c` |
+| Registry image | `ghcr.io/mvplvx/librevs:v0.8.0-rc1` |
+| Registry manifest digest | `sha256:d3ce741d5f5802bcdefa79d85cffabe6cc55be324399ae9a984520fbe0b00f2c` |
+| Local image id | `sha256:d3ce741d5f5802bcdefa79d85cffabe6cc55be324399ae9a984520fbe0b00f2c` |
 | `docker images` size | 907 MB |
 | Source revision | `565acd5c146fad2d57a1862e478e4addd4548a31` |
 | Next.js / Prisma | 16.4.6 / 6.19.3 |
@@ -19,16 +21,27 @@ The verified release image is `librevs:vs09-slim`.
 
 A pilot host needs Docker Engine and Docker Compose on Linux, an HTTPS reverse proxy, and at least 8 GB free before the first start. That leaves room for the 907 MB image, PostgreSQL growth, one backup, and one replacement image. The idle verified containers used about 100 MB for the application and 25 MB for PostgreSQL. Give the host 2 GB of RAM and one CPU core for a single concurrent user. Do not publish the PostgreSQL port.
 
-The release image is loaded. It is not built on the pilot server. There is no public registry image and no GitHub release asset yet. Copy `librevs-vs09-slim.tar` from the operator who holds the verified image.
+The package is private. On the pilot server, sign in to GHCR with a credential that has `read:packages` on `mvplvx/librevs`. Docker stores that credential in its own credential store. Do not put it in this repository, in Compose, or in the provisioning file. Pull the digest, not only the tag.
+
+```bash
+docker login ghcr.io
+docker pull ghcr.io/mvplvx/librevs@sha256:d3ce741d5f5802bcdefa79d85cffabe6cc55be324399ae9a984520fbe0b00f2c
+docker image inspect ghcr.io/mvplvx/librevs@sha256:d3ce741d5f5802bcdefa79d85cffabe6cc55be324399ae9a984520fbe0b00f2c --format '{{.Id}}'
+docker tag ghcr.io/mvplvx/librevs@sha256:d3ce741d5f5802bcdefa79d85cffabe6cc55be324399ae9a984520fbe0b00f2c librevs:vs09-slim
+```
+
+Stop if the id is not `sha256:d3ce741d5f5802bcdefa79d85cffabe6cc55be324399ae9a984520fbe0b00f2c`. That value is both the local image id and the registry manifest digest. `v0.8.0-rc1` names the same manifest. An anonymous pull is rejected. The pilot server does not build the image.
+
+A saved tar remains an alternative when registry access is unavailable:
 
 ```bash
 docker load -i librevs-vs09-slim.tar
 docker image inspect librevs:vs09-slim --format '{{.Id}}'
 ```
 
-Stop if the id is not `sha256:d3ce741d5f5802bcdefa79d85cffabe6cc55be324399ae9a984520fbe0b00f2c`. The checked id is the image id, not a checksum of the tar file. `docker save` may produce a different tar for the same id.
+The checked value is the image id, not a checksum of the tar file.
 
-Building from this source remains supported for an operator who has several gigabytes free. This development host, with about 545 MB free, is not that machine.
+Building from this source remains supported for an operator who has several gigabytes free. This development host has under 200 MB free and is not that machine.
 
 ```bash
 git checkout 565acd5c146fad2d57a1862e478e4addd4548a31
@@ -42,9 +55,11 @@ Generate secrets in the shell. Do not commit them.
 
 ```bash
 export POSTGRES_PASSWORD="$(openssl rand -base64 24)"
+export POSTGRES_USER=librevs
+export POSTGRES_DB=librevs
 export BETTER_AUTH_SECRET="$(openssl rand -base64 32)"
 export BETTER_AUTH_URL="https://reports.example.test"
-export LIBREVS_HTTP_PORT=3000
+export LIBREVS_HTTP_PORT=127.0.0.1:3000
 export VS2026_EDITOR_ENABLED=true
 ```
 
@@ -73,9 +88,11 @@ COMPOSE_PROJECT_NAME=librevs ./scripts/backup-database.sh /var/backups/librevs/l
 
 The restore script refuses the development container name `librevs-db`. Do not restore over the database you are using.
 
-Put a reverse proxy on the public origin. Forward the original `Host` and set `X-Forwarded-Proto: https` only at that proxy. `BETTER_AUTH_URL` must be that HTTPS origin. Production session cookies are `Secure`. An HTTP origin that does not match `BETTER_AUTH_URL` cannot complete sign-in.
+Put a reverse proxy on the public origin and leave PostgreSQL unpublished. `LIBREVS_HTTP_PORT=127.0.0.1:3000` binds the application to loopback, so only the proxy on that host reaches it. Forward the original `Host` and set `X-Forwarded-Proto: https` only at that proxy. `BETTER_AUTH_URL` must be that HTTPS origin. Production session cookies are `Secure`. An HTTP origin that does not match `BETTER_AUTH_URL` cannot complete sign-in.
 
-Before an update, run the backup command above. Load the replacement image, or build a newer revision, then start again with `--no-build`. The entrypoint applies migrations. Do not run `docker compose down -v`. Restore only into a new database container. The restore script refuses the development container `librevs-db`.
+Public registration stays closed. Give the HTTPS address only to the provisioned pilot users. Confirm sign-up returns 400, sign-in reaches the dashboard, an Option A report can be finalised, and the snapshot downloads as JSON, XLSX, and PDF.
+
+Before an update, run the backup command above. Pull the replacement by its manifest digest, tag it `librevs:vs09-slim`, and start again with `--no-build`. The entrypoint applies migrations. Keep the PostgreSQL volume. Do not run `docker compose down -v`. Restore only into a new database container. The restore script refuses the development container `librevs-db`. Store backups outside the web root, on disk that is separate from the database volume, with room for at least one custom-format dump.
 
 The sections below describe Deployment Manager. That interface was not part of the VS 2026 pilot verification.
 
